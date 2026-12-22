@@ -28,4 +28,6 @@ export default defineNuxtConfig({ extends: ["../company-os/ui"] })
 
 Then add your own pages under `app/pages/`, override a component by giving yours the same name, and put your fonts and colours in your own `main.css`. Your private routes (an accounting API, a mail draft flow) live in your layer, not in this repo.
 
+Only the dashboard's own pages can send a request that changes something, and that covers the routes in your layer too. Scripts on your machine are not affected. If another page has to call one of your routes, list it in the config, `"crossSitePaths": ["/api/open-space"]` under `ui`, and check the caller in that route.
+
 The interface language is English; `language` in the config sets the language your agents *answer* in.
