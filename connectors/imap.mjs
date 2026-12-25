@@ -192,15 +192,19 @@ export const imapDate = (d) => { const M = ["Jan", "Feb", "Mar", "Apr", "May", "
 
 const uidsOf = (search) => (search.match(/\* SEARCH([^\r\n]*)/)?.[1] ?? "").trim().split(/\s+/).filter(Boolean).map(Number);
 
+/** Uids per FETCH: a command line of thousands of uids is more than a server has to accept. */
+const FETCH_CHUNK = 300;
+
 /** Headers only, newest first: what a listing needs without pulling bodies. */
-async function fetchHeaders(imap, uids) {
+export async function fetchHeaders(imap, uids) {
   const items = [];
-  if (!uids.length) return items;
-  const res = await imap.cmd(`UID FETCH ${uids.join(",")} (UID BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE)])`);
-  for (const m of res.matchAll(/\* \d+ FETCH \(UID (\d+) BODY\[HEADER\.FIELDS \([^)]*\)\] \{(\d+)\}\r?\n([\s\S]*?)\r?\n\)/g)) {
-    const h = parseHeaders(m[3]);
-    const { from, address } = fromParts(h.from);
-    items.push({ uid: Number(m[1]), subject: h.subject ?? "(no subject)", from, address, to: h.to ?? null, cc: h.cc ?? null, date: h.date ? new Date(h.date).toISOString() : null });
+  for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
+    const res = await imap.cmd(`UID FETCH ${uids.slice(i, i + FETCH_CHUNK).join(",")} (UID BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE)])`);
+    for (const m of res.matchAll(/\* \d+ FETCH \(UID (\d+) BODY\[HEADER\.FIELDS \([^)]*\)\] \{(\d+)\}\r?\n([\s\S]*?)\r?\n\)/g)) {
+      const h = parseHeaders(m[3]);
+      const { from, address } = fromParts(h.from);
+      items.push({ uid: Number(m[1]), subject: h.subject ?? "(no subject)", from, address, to: h.to ?? null, cc: h.cc ?? null, date: h.date ? new Date(h.date).toISOString() : null });
+    }
   }
   items.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
   return items;
