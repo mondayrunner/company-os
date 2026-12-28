@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cronField, parseCron, describeCron, launchdCalendar, systemdCalendar, renderLaunchd, renderCron, renderSystemd, everyMinutes, selectJobs, install } from "../core/jobs.mjs";
+import { cronField, parseCron, describeCron, launchdCalendar, systemdCalendar, renderLaunchd, renderCron, renderSystemd, everyMinutes, selectJobs, jobsOf, install } from "../core/jobs.mjs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,4 +71,16 @@ test("install --only: just the named jobs, unknown names fail", async () => {
     assert.equal((await readdir(r.generated)).length, 1);
     await assert.rejects(install(ctx, { target: "launchd", only: "nope", dryRun: true }), /no job named nope/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("platform: a job runs on one kind of machine only", () => {
+  const ctx = { root: "/tmp/vault", home: "/tmp/home", path: (p) => p, config: { jobs: [{ name: "a", run: "x" }, { name: "b", run: "x", platform: "linux" }, { name: "c", run: "x", platform: "darwin" }] } };
+  assert.deepEqual(jobsOf(ctx, { platform: "linux" }).map((j) => j.name), ["a", "b"]);
+  assert.deepEqual(jobsOf(ctx, { platform: "darwin" }).map((j) => j.name), ["a", "c"]);
+  assert.deepEqual(jobsOf(ctx, { all: true }).map((j) => j.name), ["a", "b", "c"]);
+});
+
+test("a missing key is a skip, so a check without it does not close its items", async () => {
+  const { secret } = await import("../core/env.mjs");
+  await assert.rejects(secret({}, "NO_SUCH_KEY_FOR_TEST"), (e) => e.skip === true && /missing/.test(e.message));
 });

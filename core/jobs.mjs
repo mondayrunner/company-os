@@ -13,6 +13,7 @@
  *   ]
  *
  * `cron` is standard five-field cron. `service: true` = keep running (KeepAlive / @reboot / Restart=always).
+ * `platform: "linux"` = only on that kind of machine (Node's process.platform).
  * `every: 900` = run every 900 seconds instead of on a calendar (launchd
  * StartInterval; cron and systemd get the same minutes). For a poll: one
  * launchd key instead of hundreds of calendar entries. Minutes must divide 60.
@@ -36,9 +37,15 @@ export function schedulerOf(ctx) {
   return { ...s, logs: ctx.path(expandHome(s.logs)) };
 }
 
-export function jobsOf(ctx) {
+/**
+ * The jobs of this machine. One vault can be checked out on two computers, and
+ * a job that runs on both does its work twice. `"platform": "linux"` (or
+ * "darwin") on a job ties it to one of them: elsewhere it is not listed, not
+ * installed and cannot be run. `all` gives every job, whatever its platform.
+ */
+export function jobsOf(ctx, { all = false, platform = process.platform } = {}) {
   const s = schedulerOf(ctx);
-  return (ctx.config.jobs ?? []).map((j) => ({ ...j, label: j.label ?? `${s.labelPrefix}${j.name}`, log: join(s.logs, `${s.logPrefix}${j.name}.log`) }));
+  return (ctx.config.jobs ?? []).filter((j) => all || !j.platform || j.platform === platform).map((j) => ({ ...j, label: j.label ?? `${s.labelPrefix}${j.name}`, log: join(s.logs, `${s.logPrefix}${j.name}.log`) }));
 }
 
 // One cron field → sorted list of ints, or null for "*". Supports n, a-b, a,b, star/n and a-b/n.
@@ -105,6 +112,11 @@ export function systemdCalendar(cron) {
 const xml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const plistValue = (v) => typeof v === "number" ? `<integer>${v}</integer>` : typeof v === "boolean" ? (v ? "<true/>" : "<false/>") : Array.isArray(v) ? `<array>${v.map(plistValue).join("")}</array>` : typeof v === "object" ? `<dict>${Object.entries(v).map(([k, x]) => `<key>${xml(k)}</key>${plistValue(x)}`).join("")}</dict>` : `<string>${xml(v)}</string>`;
 
+// The PATH is passed along explicitly. A login shell on Linux resets it
+// (/etc/profile), and the job then finds the system's node instead of the one
+// company-os runs on. macOS keeps the login shell it always had.
+const SHELL_FLAG = process.platform === "darwin" ? "-lc" : "-c";
+
 function pathFor(ctx) {
   const extra = [dirname(process.execPath), join(ctx.home, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   return [...new Set(extra)].join(":");
@@ -133,7 +145,7 @@ export function renderCron(ctx, jobs) {
 }
 
 export function renderSystemd(ctx, job) {
-  const service = `[Unit]\nDescription=${job.title ?? job.name} (company-os)\n\n[Service]\nType=${job.service ? "simple" : "oneshot"}\nWorkingDirectory=${ctx.root}\nEnvironment=PATH=${pathFor(ctx)}\nEnvironment=COMPANY_OS_ROOT=${ctx.root}\nExecStart=/bin/bash -lc ${JSON.stringify(commandFor(ctx, job))}\nStandardOutput=append:${job.log}\nStandardError=append:${job.log}\n${job.service ? "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n" : ""}`;
+  const service = `[Unit]\nDescription=${job.title ?? job.name} (company-os)\n\n[Service]\nType=${job.service ? "simple" : "oneshot"}\nWorkingDirectory=${ctx.root}\nEnvironment=PATH=${pathFor(ctx)}\nEnvironment=COMPANY_OS_ROOT=${ctx.root}\nExecStart=/bin/bash -c ${JSON.stringify(commandFor(ctx, job))}\nStandardOutput=append:${job.log}\nStandardError=append:${job.log}\n${job.service ? "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n" : ""}`;
   const timer = job.service ? null : `[Unit]\nDescription=Timer for ${job.name} (company-os)\n\n[Timer]\nOnCalendar=${job.every ? `*:0/${everyMinutes(job)}` : systemdCalendar(job.cron)}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n`;
   return { service, timer };
 }
@@ -228,7 +240,8 @@ export async function install(ctx, { target = detectTarget(), only = null, dryRu
 }
 
 export async function uninstall(ctx, { target = detectTarget(), only = null } = {}) {
-  const jobs = selectJobs(jobsOf(ctx), only);
+  // All of them: a job that moved to another machine still has to go from here.
+  const jobs = selectJobs(jobsOf(ctx, { all: true }), only);
   const uid = process.getuid?.() ?? 501;
   const done = [];
   for (const j of jobs) {
@@ -284,7 +297,7 @@ export async function runJob(ctx, name, { force = false } = {}) {
     // force is the one word for "a human asked for this run, do it again": a
     // job that skips itself when today's work is already done reads
     // COMPANY_OS_FORCE. The job still decides whether it has a reason to skip.
-    const p = spawn("/bin/bash", ["-lc", job.run], { cwd: ctx.root, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COMPANY_OS_ROOT: ctx.root, PATH: `${pathFor(ctx)}:${process.env.PATH ?? ""}`, ...(job.env ?? {}), ...(force ? { COMPANY_OS_FORCE: "1" } : {}) } });
+    const p = spawn("/bin/bash", [SHELL_FLAG, job.run], { cwd: ctx.root, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COMPANY_OS_ROOT: ctx.root, PATH: `${pathFor(ctx)}:${process.env.PATH ?? ""}`, ...(job.env ?? {}), ...(force ? { COMPANY_OS_FORCE: "1" } : {}) } });
     for (const stream of [p.stdout, p.stderr]) {
       stream.pipe(out, { end: false });
       if (process.stdout.isTTY) stream.pipe(process.stdout, { end: false });

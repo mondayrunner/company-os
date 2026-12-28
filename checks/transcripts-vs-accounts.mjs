@@ -50,6 +50,10 @@ export default {
     const minSeconds = options.minSeconds ?? 180;
     const cutoff = Date.now() - days * DAY;
 
+    // `needsInbox`: the recordings are not in git, so on a second machine this
+    // check sees half of them. Skip there instead of closing the other half.
+    if (options.needsInbox && !(await h.isDir(ctx.config.transcripts?.inbox ?? ""))) throw Object.assign(new Error("no transcript inbox on this machine"), { skip: true });
+
     // Attached by frontmatter (the index keeps that as a relation) …
     const linked = h.db.prepare("SELECT d.path, d.mtime, r.to_path AS folder FROM relations r JOIN documents d ON d.path = r.from_path WHERE r.kind = 'belongs-to' AND d.kind = 'transcript'").all();
     // … or by living in the folder under a transcript name.
