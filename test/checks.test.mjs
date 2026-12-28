@@ -1,6 +1,6 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, cpSync, mkdtempSync } from "node:fs";
+import { rmSync, cpSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,4 +86,18 @@ test("doc-paths: a document outside the root finds paths in its own folders", as
   const found = await docPaths.run(c, { read: async (p) => (await import("node:fs/promises")).readFile(p, "utf8") });
   assert.equal(found.length, 1);
   assert.match(found[0].what, /scripts\/missing\.sh/);
+});
+
+test("a check that crashes leaves its open items open", async () => {
+  mkdirSync(join(root, "checks"), { recursive: true });
+  writeFileSync(join(root, "checks", "flaky.mjs"), `export default { name: "flaky", description: "test", async run() {
+    if (globalThis.flaky === "crash") throw new Error("operation not permitted");
+    return globalThis.flaky === "found" ? [{ where: "x", what: "a flaky finding" }] : [];
+  } };`);
+  const run = (state) => { globalThis.flaky = state; return runChecks(ctx, db, { live: false, only: ["flaky"], job: "flaky" }); };
+  assert.equal((await run("found")).inbox.posted, 1);
+  const crash = await run("crash");
+  assert.equal(crash.inbox.closed, 0, "the crash closed an item it could not check");
+  const quiet = await run("nothing");
+  assert.equal(quiet.inbox.closed, 1, "a run that finishes closes it");
 });

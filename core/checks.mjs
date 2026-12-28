@@ -174,6 +174,7 @@ export async function runChecks(ctx, db, { live = true, only = null, job = "chec
   const h = makeHelpers(ctx, db, connectors);
   const findings = [];
   const skipped = [];
+  const crashed = new Set();
   for (const c of checks) {
     const missing = (c.needs ?? []).filter((k) => !byKind(connectors, k).some((x) => x.live));
     if (missing.length) { skipped.push({ check: c.name, reason: `needs a live connector of kind ${missing.join(", ")}` }); continue; }
@@ -188,6 +189,7 @@ export async function runChecks(ctx, db, { live = true, only = null, job = "chec
       // not running, say). That is not a finding and not a crash: it is skipped,
       // so its open items stay open instead of closing "on their own".
       if (e?.skip) { skipped.push({ check: c.name, reason: e.message }); continue; }
+      crashed.add(c.name);
       findings.push({ check: c.name, severity: "error", where: c.name, what: `check crashed: ${e.message}` });
     }
   }
@@ -214,7 +216,9 @@ export async function runChecks(ctx, db, { live = true, only = null, job = "chec
     // One fingerprint per finding: the same value decides whether an old item
     // closes and whether a new one is posted.
     const stamped = findings.map((f) => ({ ...f, fingerprint: hashOf(`${f.check}|${f.where}|${f.what}`).slice(0, 8) }));
-    const ran = new Set(checks.filter((c) => !skipped.some((s) => s.check === c.name)).map((c) => c.name));
+    // A crashed check looked at nothing either: it reports the crash, and its
+    // earlier items wait for a run that finishes.
+    const ran = new Set(checks.filter((c) => !crashed.has(c.name) && !skipped.some((s) => s.check === c.name)).map((c) => c.name));
     closed = await resolveStale(ctx, "check", stamped.map((f) => f.fingerprint), { within: (item, text) => [...ran].some((name) => text.includes(`check \`${name}\``)) });
     closed = closed.concat(await expireReports(ctx));
     // Opt-in twice: a number of days, and `brain-hygiene` in `inbox.autoApprove`.
