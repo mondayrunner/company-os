@@ -17,7 +17,10 @@ export default {
   description: "recordings waiting in the transcript inbox with no account",
   async run(ctx, h, options = {}) {
     const dir = ctx.config.transcripts?.inbox;
-    if (!dir || !(await h.isDir(dir))) return [];
+    if (!dir) return [];
+    // No such folder on this machine: the recordings live on another one. Not
+    // looking is not the same as finding nothing, so open items stay open.
+    if (!(await h.isDir(dir))) throw Object.assign(new Error(`no ${dir} on this machine`), { skip: true });
     const afterDays = options.afterDays ?? 7;
     const max = options.max ?? 5;
     const cutoff = Date.now() - afterDays * DAY;
