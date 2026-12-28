@@ -79,3 +79,8 @@ test("platform: a job runs on one kind of machine only", () => {
   assert.deepEqual(jobsOf(ctx, { platform: "darwin" }).map((j) => j.name), ["a", "c"]);
   assert.deepEqual(jobsOf(ctx, { all: true }).map((j) => j.name), ["a", "b", "c"]);
 });
+
+test("a missing key is a skip, so a check without it does not close its items", async () => {
+  const { secret } = await import("../core/env.mjs");
+  await assert.rejects(secret({}, "NO_SUCH_KEY_FOR_TEST"), (e) => e.skip === true && /missing/.test(e.message));
+});

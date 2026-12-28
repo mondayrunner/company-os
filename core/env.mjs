@@ -22,10 +22,12 @@ export async function readEnvFile(file) {
 }
 
 /** A secret from the connector's env file, else the process environment. Throws with a helpful message. */
+// `skip`: without its key a check could not look. That is not a finding, and its
+// open inbox items must stay open (see runChecks).
 export async function secret(options, name, { required = true } = {}) {
   const env = options?.envFile ? await readEnvFile(options.envFile) : {};
   const v = env[name] ?? process.env[name];
-  if (!v && required) throw new Error(`${name} missing${options?.envFile ? ` in ${options.envFile}` : ""}`);
+  if (!v && required) throw Object.assign(new Error(`${name} missing${options?.envFile ? ` in ${options.envFile}` : ""}`), { skip: true });
   return v;
 }
 
