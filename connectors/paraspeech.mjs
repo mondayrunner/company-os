@@ -18,7 +18,7 @@
  * a vault that already speaks its own vocabulary keeps it.
  */
 import { DatabaseSync } from "node:sqlite";
-import { copyFile, mkdir, readdir, writeFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadNames, nameRe } from "../core/link.mjs";
@@ -26,12 +26,23 @@ import { loadNames, nameRe } from "../core/link.mjs";
 const APPLE_EPOCH = 978307200;
 const dbPath = (ctx, options) => (options?.database ? ctx.path(options.database) : join(ctx.home, "Library/Containers/me.offlocalhost.Paraspeech/Data/Library/Application Support/Paraspeech/Database/paraspeech.sqlite"));
 
-async function snapshotCopy(src) {
-  // Core Data keeps the WAL open; always read from a copy.
-  const dir = join(tmpdir(), "company-os-paraspeech");
-  await mkdir(dir, { recursive: true });
-  for (const ext of ["", "-wal", "-shm"]) await copyFile(src + ext, join(dir, "p.sqlite" + ext)).catch(() => {});
-  return join(dir, "p.sqlite");
+/**
+ * Core Data keeps the WAL open; always read from a copy. A fresh folder each
+ * time: a `-wal` left over from the last run would be replayed over the new
+ * file, and recordings would go missing without a word. Removed afterwards,
+ * because it holds everything that was ever said into the microphone.
+ */
+async function withCopy(src, read) {
+  const dir = await mkdtemp(join(tmpdir(), "company-os-paraspeech-"));
+  try {
+    const copy = join(dir, "p.sqlite");
+    await copyFile(src, copy);
+    for (const ext of ["-wal", "-shm"]) await copyFile(src + ext, copy + ext).catch((e) => { if (e.code !== "ENOENT") throw e; });
+    const db = new DatabaseSync(copy, { readOnly: true });
+    try { return read(db); } finally { db.close(); }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** The accounts whose names appear in the text, most mentions first. */
@@ -76,14 +87,12 @@ export default {
     const inboxRel = ctx.config.transcripts.inbox;
     const inbox = ctx.path(inboxRel);
 
-    const db = new DatabaseSync(await snapshotCopy(src), { readOnly: true });
-    const rows = db.prepare(`
+    const rows = await withCopy(src, (db) => db.prepare(`
       SELECT hex(ZID) id, ZCREATEDAT t, ZAUDIODURATION dur, ZORIGIN origin, ZTARGETAPPNAME app,
              COALESCE(ZMEETINGNOTESMARKDOWN, '') notes, COALESCE(ZSPEAKERLABELEDTRANSCRIPTTEXT, ZCLEANEDTEXT, ZTEXT, '') text
       FROM ZTRANSCRIPTENTITY
       WHERE ZORIGIN = 'file' OR ZAUDIODURATION >= ? OR length(COALESCE(ZTEXT,'')) >= ?
-      ORDER BY ZCREATEDAT DESC`).all(options.minSeconds ?? 600, options.minChars ?? 8000);
-    db.close();
+      ORDER BY ZCREATEDAT DESC`).all(options.minSeconds ?? 600, options.minChars ?? 8000));
 
     await mkdir(inbox, { recursive: true });
     const inInbox = new Set((await readdir(inbox)).map((b) => b.replace(/\.md$/, "")));
