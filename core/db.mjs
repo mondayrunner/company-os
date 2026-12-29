@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS running (
 export function openDb(ctx, { readonly = false } = {}) {
   mkdirSync(dirname(ctx.dbPath), { recursive: true });
   const db = new DatabaseSync(ctx.dbPath, { readOnly: readonly });
+  // Jobs that start on the same minute open this file together. Wait for the
+  // other one instead of dying on "database is locked" before the work begins.
+  db.exec("PRAGMA busy_timeout=10000");
   if (!readonly) {
     db.exec("PRAGMA journal_mode=WAL");
     db.exec(SCHEMA);
